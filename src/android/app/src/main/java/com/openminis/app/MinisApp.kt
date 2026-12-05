@@ -101,6 +101,14 @@ class MinisApp : Application(), ImageLoaderFactory {
 
     val database: AppDatabase get() = checkNotNull(appContainer.database)
     val chatRepository: ChatRepository get() = appContainer.requireChatRepository()
+
+    /**
+     * [T-web-readonly-panel] The running read-only LAN panel, or null when it
+     * failed to start (it is optional; the app runs fine without it).
+     */
+    @Volatile var webPanelServer: com.openminis.app.webpanel.WebPanelServer? = null
+        private set
+
     val providerRepository: ProviderRepository get() = appContainer.requireProviderRepository()
     val envVarRepository: EnvVarRepository get() = appContainer.requireEnvVarRepository()
     val skillRepository: SkillRepository get() = appContainer.requireSkillRepository()
@@ -497,6 +505,10 @@ class MinisApp : Application(), ImageLoaderFactory {
         // Initialize sandbox singletons (does not trigger extraction)
         RootfsManager.getInstance(this)
         ExecutionCoordinator.init(this)
+        // [T-plan-verify-command] Host-side acceptance checks (goal completion
+        // verification) route through this seam; install the production
+        // runner right after the coordinator it wraps. JVM tests replace it.
+        com.openminis.app.sandbox.ExecutionCoordinatorRunner.installDefaultRunner()
         com.openminis.app.sandbox.jobs.JobSpawner.install(this)
         HostEventHooks.init(this)
         AppGraph.installExecutionEnvVarRepository(envVarRepository)
@@ -715,6 +727,42 @@ class MinisApp : Application(), ImageLoaderFactory {
             com.openminis.app.mcp.server.McpServerManager.init(this)
             com.openminis.app.mcp.server.McpServerManager.bootIfEnabled()
         }.onFailure { Log.w("MinisApp", "MCP server init failed: ${it.message}") }
+
+        // [T-web-readonly-panel] Read-only LAN session panel (default
+        // loopback; LAN + pairing code when the user opts in, Settings →
+        // Web 面板). Strictly read-only: sessions + messages, no shell, no
+        // file reads. Failure degrades silently — the panel is optional.
+        runCatching {
+            val panel = com.openminis.app.webpanel.WebPanelServer(this)
+            val repository = chatRepository
+            panel.start(object : com.openminis.app.webpanel.WebPanelServer.PanelData {
+                override suspend fun sessionsJson(): org.json.JSONArray {
+                    val arr = org.json.JSONArray()
+                    for (s in repository.listSessions()) {
+                        arr.put(
+                            org.json.JSONObject()
+                                .put("id", s.id)
+                                .put("title", s.title)
+                                .put("updatedAt", s.updatedAt),
+                        )
+                    }
+                    return arr
+                }
+
+                override suspend fun messagesJson(sessionId: String, limit: Int): org.json.JSONArray {
+                    val arr = org.json.JSONArray()
+                    for (m in repository.loadMessagesTail(sessionId, limit)) {
+                        arr.put(
+                            org.json.JSONObject()
+                                .put("role", m.role)
+                                .put("text", (m.partsJson.ifBlank { "" }).take(20_000)),
+                        )
+                    }
+                    return arr
+                }
+            })
+            webPanelServer = panel
+        }.onFailure { Log.w("MinisApp", "Web panel start failed: ${it.message}") }
 
         // [T268] Ghost-alarm migration call moved into the startup IO block above.
         }.onFailure { t ->

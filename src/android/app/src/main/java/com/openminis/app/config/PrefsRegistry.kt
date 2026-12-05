@@ -4,7 +4,7 @@ package com.openminis.app.config
  * 自动生成 —— 不要手改。
  * 生成器: scripts/prefs/gen_prefs_registry.py
  * 源目录: src/android/app/src/main/java/com/openminis/app
- * 规模:   105 个 prefs 文件（加密 10）/ 已归属键常量 206 / 184 处使用
+ * 规模:   106 个 prefs 文件（加密 10）/ 已归属键常量 208 / 188 处使用
  *
  * 目的: 把「SharedPreferences 文件名 + 键名」从 93 个文件里的裸字符串收敛为一处
  * 可枚举、可校验、可审计的数据表。
@@ -159,6 +159,7 @@ object PrefsRegistry {
         PrefsFileSpec(name = "voice_correction_prefs", module = "speech", scope = PrefsScope.PLAIN, keys = mapOf("KEY_ENABLED" to "voiceCorrectionCollectionEnabled", "KEY_PROMPTED" to "voiceCorrectionCollectionPrompted"), note = "1 usages across 1 file(s)"),
         PrefsFileSpec(name = "voice_prefs", module = "speech", scope = PrefsScope.PLAIN, keys = mapOf("KEY_DRAG_X_DP" to "readReplies.capsuleDragXDp", "KEY_DRAG_Y_DP" to "readReplies.capsuleDragYDp", "KEY_ENABLED" to "handsFree.enabled", "KEY_EXPANDED" to "voice.panel.expanded", "KEY_MUTED" to "readReplies.muted", "KEY_READ_REPLIES" to "readReplies", "KEY_SPEED" to "readReplies.speed", "KEY_SYSTEM_VOICE" to "readReplies.systemVoice", "KEY_SYSTEM_VOICE_LABEL" to "readReplies.systemVoiceLabel", "KEY_VOLUME" to "readReplies.volume"), note = "5 usages across 3 file(s)"),
         PrefsFileSpec(name = "vscreen", module = "vscreen", scope = PrefsScope.PLAIN, openKeySpace = true, note = "1 usages across 1 file(s)"),
+        PrefsFileSpec(name = "web_panel_prefs", module = "webpanel", scope = PrefsScope.PLAIN, keys = mapOf("KEY_ENABLED" to "enabled", "KEY_PAIRING_CODE" to "pairing_code"), note = "4 usages across 1 file(s)"),
         PrefsFileSpec(name = "web_search_prefs", module = "tools", scope = PrefsScope.PLAIN, keys = mapOf("KEY_BING_KEY" to "bing_key", "KEY_BOCHA" to "bocha_key", "KEY_BRAVE" to "brave_key", "KEY_CUSTOM_KEY" to "custom_key", "KEY_CUSTOM_KEY_HEADER" to "custom_key_header", "KEY_CUSTOM_URL" to "custom_url", "KEY_ENGINE" to "engine", "KEY_ENGINE_EXPLICIT" to "engine_explicit", "KEY_EXA" to "exa_key", "KEY_FALLBACK" to "fallback_ddg", "KEY_JINA" to "jina_key", "KEY_KEYLESS_CN" to "keyless_cn", "KEY_SEARXNG_URL" to "searxng_url", "KEY_TAVILY" to "tavily_key", "KEY_TOOL_ENABLED" to "tool_enabled", "KEY_ZHIPU" to "zhipu_key"), note = "1 usages across 1 file(s)"),
         PrefsFileSpec(name = "workspace_layout", module = "sandbox", scope = PrefsScope.PLAIN, keys = mapOf("KEY_DONE" to "legacy_v1_done", "KEY_DONE_V2" to "legacy_v2_filed"), note = "1 usages across 1 file(s)"),
         PrefsFileSpec(name = "zen_free_lane_health", module = "provider", scope = PrefsScope.PLAIN, keys = mapOf("KEY_DEAD" to "dead_ids"), note = "1 usages across 1 file(s)"),
