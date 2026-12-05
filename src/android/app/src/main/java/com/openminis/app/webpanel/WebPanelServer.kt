@@ -104,7 +104,7 @@ class WebPanelServer(
     @Volatile private var stopped = false
 
     /** Data seam: production wires ChatRepository-backed reads; JVM tests fake it. */
-    fun interface PanelData {
+    interface PanelData {
         suspend fun sessionsJson(): JSONArray
         suspend fun messagesJson(sessionId: String, limit: Int): JSONArray
     }
@@ -142,7 +142,9 @@ class WebPanelServer(
         acceptJob?.cancel()
     }
 
-    private fun handle(socket: Socket, data: PanelData) {
+    // Suspend: reads the repository seams inside; every caller runs in a
+    // coroutine (scope.launch around accept).
+    private suspend fun handle(socket: Socket, data: PanelData) {
         socket.use { s ->
             s.soTimeout = 15_000
             val input = s.getInputStream().bufferedReader(Charsets.ISO_8859_1)
