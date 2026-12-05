@@ -575,11 +575,6 @@ class AgentPlanToolTest {
         assertTrue(result.output, result.output.contains("(0/3 done)"))
     }
 
-    private companion object {
-        const val FIXED_NOW = 1_700_000_000_000L
-    }
-}
-
     // ── [T-plan-verify-command] ──
 
     @Test
@@ -622,3 +617,8 @@ class AgentPlanToolTest {
         AgentPlanStore.add(sidA, null, "plain step")
         assertEquals("", AgentPlanStore.list(sidA, null).single().verifyCommand)
     }
+
+    private companion object {
+        const val FIXED_NOW = 1_700_000_000_000L
+    }
+}
