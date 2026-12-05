@@ -1,5 +1,6 @@
 package com.openminis.app.goal
 
+import com.openminis.app.data.db.SessionGoalEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

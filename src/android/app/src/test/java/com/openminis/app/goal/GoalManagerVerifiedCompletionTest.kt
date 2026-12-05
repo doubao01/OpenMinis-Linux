@@ -232,8 +232,7 @@ class GoalManagerCommandVerificationTest {
             val r = manager.completeByModelVerified("s1", listOf("done"), listOf(failed))
             assertTrue(r is GoalManager.VerifiedCompletion.Rejected)
         }
-        val forced = manager.completeByModelVerified("s1", listOf("done"), listOf(failed))
-        assertTrue(forced is GoalManager.VerifiedCompletion.Forced)
+        val forced = manager.completeByModelVerified("s1", listOf("done"), listOf(failed)) as GoalManager.VerifiedCompletion.Forced
         assertTrue(forced.forcedReason.contains("build"))
         assertTrue(fake.rows["s1"]!!.status == GoalStatus.COMPLETE)
     }
