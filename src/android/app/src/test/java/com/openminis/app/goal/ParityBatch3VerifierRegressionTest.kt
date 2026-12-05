@@ -35,6 +35,14 @@ class ParityBatch3VerifierRegressionTest {
         return GoalManager(fake) to fake
     }
 
+    @org.junit.Before
+    fun resetCounters() {
+        // The rejection counter lives on the manager's companion (ad-hoc
+        // instances everywhere), so every test in this class shares it —
+        // reset per test or a prior test's rejects leak into the next.
+        GoalManager.resetCompletionRejections()
+    }
+
     @Test
     fun verifierRefusalStillFeedsTheContinuationShape() = kotlinx.coroutines.test.runTest {
         // After a refusal the model must be able to see a continuation note
@@ -51,17 +59,17 @@ class ParityBatch3VerifierRegressionTest {
     @Test
     fun acceptStillResetsTheRejectionCounter() = kotlinx.coroutines.test.runTest {
         // A pass resets the count — the pre-#333 contract that the batch-2
-        // continuation work depends on. The counter is per-SESSION and the
-        // Goal is single-use (a completed row can no longer transition), so
-        // the post-accept phase runs on a second session with its own row:
-        // the same one-vs-many flows the manager sees in production.
+        // continuation work depends on. Counter is per-session; a completed
+        // row cannot transition again, so the post-accept phase uses a
+        // second session: its counter must start FRESH (need the full
+        // MAX_REJECTIONS run to force), which is exactly what "s1's accept
+        // reset nothing on s2" proves — and would also catch an
+        // accept-that-forgot-to-clear leaking into the next session.
         val (manager, fake) = freshManager()
-        manager.completeByModelVerified("s1", listOf("done", "pending")) // reject 1 on s1
+        manager.completeByModelVerified("s1", listOf("done", "pending")) // s1 reject 1
         val accepted = manager.completeByModelVerified("s1", listOf("done"))
         assertTrue(accepted is GoalManager.VerifiedCompletion.Accepted)
-        // Fresh session, fresh ACTIVE row — the shared counter is what
-        // carries over (it did NOT reset is a different test's failure).
-        fake.rows["s2"] = com.openminis.app.data.db.SessionGoalEntity(
+        val freshRow = com.openminis.app.data.db.SessionGoalEntity(
             sessionId = "s2",
             objective = "ship it 2",
             status = com.openminis.app.data.db.GoalStatus.ACTIVE,
@@ -69,12 +77,18 @@ class ParityBatch3VerifierRegressionTest {
             createdAt = 2,
             updatedAt = 2,
         )
+        fake.rows["s2"] = freshRow
+        // MAX-1 rejections stay Rejected…
         repeat(GoalCompletionVerifier.MAX_REJECTIONS - 1) {
             val r = manager.completeByModelVerified("s2", listOf("done", "pending"))
-            assertTrue(r is GoalManager.VerifiedCompletion.Rejected)
+            assertTrue("expected Rejected on attempt ${it + 1}", r is GoalManager.VerifiedCompletion.Rejected)
         }
-        val still = manager.completeByModelVerified("s2", listOf("done", "pending"))
-        assertTrue(still is GoalManager.VerifiedCompletion.Rejected)
+        // …and the MAX-th is Forced — the counter really counts from zero
+        // on the new session (a leaked count would have forced earlier).
+        val forced = manager.completeByModelVerified("s2", listOf("done", "pending"))
+        assertTrue(forced is GoalManager.VerifiedCompletion.Forced)
+        assertTrue((forced as GoalManager.VerifiedCompletion.Forced).forcedReason.contains("0/2 done"))
+        assertTrue(fake.rows["s2"]!!.status == com.openminis.app.data.db.GoalStatus.COMPLETE)
     }
 
     @Test
