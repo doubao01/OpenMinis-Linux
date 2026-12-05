@@ -51,18 +51,29 @@ class ParityBatch3VerifierRegressionTest {
     @Test
     fun acceptStillResetsTheRejectionCounter() = kotlinx.coroutines.test.runTest {
         // A pass resets the count — the pre-#333 contract that the batch-2
-        // continuation work depends on.
-        val (manager, _) = freshManager()
-        manager.completeByModelVerified("s1", listOf("done", "pending")) // reject 1
+        // continuation work depends on. The counter is per-SESSION and the
+        // Goal is single-use (a completed row can no longer transition), so
+        // the post-accept phase runs on a second session with its own row:
+        // the same one-vs-many flows the manager sees in production.
+        val (manager, fake) = freshManager()
+        manager.completeByModelVerified("s1", listOf("done", "pending")) // reject 1 on s1
         val accepted = manager.completeByModelVerified("s1", listOf("done"))
         assertTrue(accepted is GoalManager.VerifiedCompletion.Accepted)
-        // After the reset, the NEXT rejection starts from 1 again (needs
-        // MAX_REJECTIONS more to force, not one).
+        // Fresh session, fresh ACTIVE row — the shared counter is what
+        // carries over (it did NOT reset is a different test's failure).
+        fake.rows["s2"] = com.openminis.app.data.db.SessionGoalEntity(
+            sessionId = "s2",
+            objective = "ship it 2",
+            status = com.openminis.app.data.db.GoalStatus.ACTIVE,
+            createdBy = com.openminis.app.data.db.GoalOrigin.USER,
+            createdAt = 2,
+            updatedAt = 2,
+        )
         repeat(GoalCompletionVerifier.MAX_REJECTIONS - 1) {
-            val r = manager.completeByModelVerified("s1", listOf("done", "pending"))
+            val r = manager.completeByModelVerified("s2", listOf("done", "pending"))
             assertTrue(r is GoalManager.VerifiedCompletion.Rejected)
         }
-        val still = manager.completeByModelVerified("s1", listOf("done", "pending"))
+        val still = manager.completeByModelVerified("s2", listOf("done", "pending"))
         assertTrue(still is GoalManager.VerifiedCompletion.Rejected)
     }
 
