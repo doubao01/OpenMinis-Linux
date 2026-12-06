@@ -13,6 +13,10 @@ internal const val SHELL_COMMAND_PLACEHOLDER = "Shell command"
 // truncated objects, so fall back to a streaming-safe substring scan).
 // Extracted from ChatToolDetailUI to keep that file under its line ceiling;
 // both helpers are detail-sheet render support used only within this package.
+/** [T-tool-detail-i18n] Placeholder command text, kept as ONE constant so the
+ * comparison site cannot drift from the producer (was a bare literal twice). */
+internal const val SHELL_COMMAND_PLACEHOLDER = "Shell command"
+
 internal fun extractShellCommand(args: org.json.JSONObject, block: AssistantBlock): String {
     // 1. Try toolArgs "command" field (works once JSON is complete)
     val fromArgs = args.optString("command", "")

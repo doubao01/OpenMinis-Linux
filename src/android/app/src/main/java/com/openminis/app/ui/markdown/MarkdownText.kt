@@ -81,8 +81,7 @@ import com.openminis.app.ui.theme.ChatColors
 // call chain (ChatLinkResolver.minisPathCandidates / PRootKernel) is chat
 // territory. Parameterizing MarkdownText(sessionId=…) is not viable either:
 // this composable's chat caller (ChatSubAgentBar) is outside this wave and
-// would keep rendering with the default null. Report documents the retained
-// dependency.
+// would keep rendering with the default null. Report documents the retained dependency.
 import com.openminis.app.ui.chat.LocalMarkdownSessionId
 import com.openminis.app.ui.chat.resolveMdMediaFile
 import com.openminis.app.ui.tokens.MinisTypography

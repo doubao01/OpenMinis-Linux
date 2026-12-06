@@ -1,7 +1,5 @@
 package com.openminis.app.ui.settings
 
-import com.openminis.app.ui.theme.m3Icon
-
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,8 +23,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.openminis.app.R
 import com.openminis.app.data.repository.ProviderRepository
+import com.openminis.app.ui.theme.m3Icon
 
-/** One shadow Voice Service row: name + ASR/TTS model counts. */
+/**
+ * 一个只读的 Shadow Voice Service 行：名字 + ASR/TTS 模型数。
+ *
+ * 从 ProviderListScreen 抽出来，既让该文件回到架构棘轮的行数上限内，
+ * 也让「模型与连接」聚合页嵌入时不必复制一份行布局。
+ */
 @Composable
 internal fun ShadowVoiceRow(
     shadow: ProviderRepository.ShadowVoiceProvider,
@@ -75,7 +79,7 @@ internal fun ShadowVoiceRow(
         Icon(
             imageVector = m3Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight),
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
             modifier = Modifier.size(20.dp),
         )
     }

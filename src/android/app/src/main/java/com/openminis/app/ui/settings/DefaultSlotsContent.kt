@@ -1,22 +1,14 @@
 package com.openminis.app.ui.settings
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import com.openminis.app.R
 import com.openminis.app.data.model.ModelGroup
 import com.openminis.app.data.model.ProviderConfig
 import com.openminis.app.ui.components.SectionCard
-import com.openminis.app.ui.components.SectionDesign
 import com.openminis.app.ui.components.SectionDivider
 import com.openminis.app.ui.components.SectionFooter
 import com.openminis.app.ui.components.SectionHeader
@@ -25,9 +17,9 @@ import com.openminis.app.ui.components.SectionHeader
  * [T-model-connection] 「默认槽位」段：默认主模型 / 语音输入 / 语音输出 / 视觉 /
  * 压缩回退五个绑定。
  *
- * 从 ModelGroupsScreen 抽成独立段（原先塞在组列表的 LazyColumn 里，要滚到底
- * 才能改）。数据与回调全部由调用方传入，组件自己不读仓库，保证槽位只有一个
- * 写入路径。
+ * 只有内容，没有滚动容器、也不带外部间距：两处宿主各自决定怎么滚、上面留多少空——
+ * 聚合页把它放进 `verticalScroll` 的第三段，独立的模型组页把它作为 LazyColumn
+ * 的一个 item。同一份槽位 UI 只有一处实现，不会在两个入口之间漂移。
  */
 @Composable
 internal fun DefaultSlotsContent(
@@ -39,14 +31,7 @@ internal fun DefaultSlotsContent(
     onVisionChange: (String?) -> Unit,
     onCompactFallbackChange: (String?) -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(SectionDesign.screenBackgroundColor())
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = SectionDesign.FirstSectionTopGap),
-    ) {
-        Spacer(modifier = Modifier.height(SectionDesign.FirstSectionTopGap))
+    Column(modifier = Modifier.fillMaxWidth()) {
         SectionHeader(text = stringResource(R.string.model_groups_defaults))
         SectionCard {
             // Default Sub 不展示：Sub-agents 走 MultiAgentSettings，

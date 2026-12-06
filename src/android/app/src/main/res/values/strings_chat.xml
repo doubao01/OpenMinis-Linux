@@ -16,6 +16,7 @@
     <string name="approval_action_allow_all_session">Always allow this session (current target)</string>
 
     <!-- Crash recovery (ChatScreen) -->
+    <string name="crash_recovery_snackbar">Last generation was interrupted (model %1$s, started at %2$s) — content produced before the interruption is preserved in the conversation</string>
 
     <!-- Attachment pick truncation (ChatScreen) -->
     <string name="attachment_pick_truncated_items">Only the first %1$d items were attached.</string>
@@ -52,9 +53,10 @@
          tool_longpress_copy_details live in the shared strings.xml) -->
     <string name="tool_longpress_retry">Retry</string>
     <string name="tool_longpress_open_in_terminal">Open in terminal</string>
-    <!-- Tool detail sheet labels -->
-    <string name="tool_detail_title">Minis Computer</string>
-    <string name="tool_detail_open_full_output">Open full output</string>
-    <string name="tool_detail_open_in_terminal">Open in terminal</string>
-    <string name="tool_detail_open_in_session_browser">Open in session browser</string>
+<!-- Tool detail sheet labels -->
+<!-- [T-tool-detail-i18n] -->
+<string name="tool_detail_title">Minis Computer</string>
+<string name="tool_detail_open_full_output">Open full output</string>
+<string name="tool_detail_open_in_terminal">Open in terminal</string>
+<string name="tool_detail_open_in_session_browser">Open in session browser</string>
 </resources>

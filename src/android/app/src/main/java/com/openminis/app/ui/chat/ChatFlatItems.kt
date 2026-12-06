@@ -1,7 +1,17 @@
 package com.openminis.app.ui.chat
 
+// [T-android-split-chat] Flat-chat-item data model + flatten/merge transforms
+// extracted verbatim from ChatScreen.kt: FlatChatItem (sealed), mergeStreamingOverlay,
+// buildFlatChatItems. Imports trimmed after ChatScreen.kt split; all internal.
+
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.openminis.app.data.model.ThinkingLevel
+import com.openminis.app.tools.PresentTool
 
 internal sealed class FlatChatItem {
     abstract val key: String
@@ -32,6 +42,8 @@ internal sealed class FlatChatItem {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
             if (other !is UserBubble) return false
+            // ChatMessage is a data class; reuse its equals (cheap for user
+            // bubbles which carry short content and small attachment lists).
             return message == other.message
         }
         override fun hashCode(): Int = message.hashCode()
@@ -106,7 +118,9 @@ internal sealed class FlatChatItem {
                 blockIndex == other.blockIndex &&
                 isLastBlockOfMessage == other.isLastBlockOfMessage &&
                 messageIsStreaming == other.messageIsStreaming &&
+                // Content equality (not length): same-length replacements must invalidate.
                 rawText == other.rawText &&
+                // Whole-message markdown only feeds Copy Markdown; keep the cheap check.
                 messageMarkdown.length == other.messageMarkdown.length &&
                 showTranslate == other.showTranslate &&
                 segmentText == other.segmentText &&
@@ -131,7 +145,17 @@ internal sealed class FlatChatItem {
         val messageId: String,
         val block: AssistantBlock,
         val isLast: Boolean,
+        // [T-android-thinking-stable-expand] Complete stream signal: message
+        // streaming AND no readable reply text after this block (see
+        // hasReplyTextAfter). The old trailing-block signal flipped on every
+        // tool_use / new thinking block in a multi-round loop, re-triggering
+        // the 500ms auto-collapse each round — the reported show/hide
+        // flicker. Now it only flips when the reply starts or the stream
+        // ends: one collapse per reasoning phase.
         val messageIsStreaming: Boolean,
+        // T300: thinking level captured at the message's creation. Null
+        // for assistant messages restored from DB (legacy / pre-T300) —
+        // the renderer falls back to the chat's current level.
         val messageThinkingLevel: com.openminis.app.data.model.ThinkingLevel? = null,
         private val keySuffix: String = "",
     ) : FlatChatItem() {
@@ -140,17 +164,7 @@ internal sealed class FlatChatItem {
         override fun withKeySuffix(suffix: String): FlatChatItem = copy(keySuffix = suffix)
     }
 
-    data class AssistantProcessText(
-        val messageId: String,
-        val block: AssistantBlock,
-        private val keySuffix: String = "",
-    ) : FlatChatItem() {
-        override val contentType = "processText"
-        override val key = FlatKeys.of(contentType, messageId, block.id) + keySuffix
-        override fun withKeySuffix(suffix: String): FlatChatItem = copy(keySuffix = suffix)
-    }
-
-    /** Collapsed AI process card. */
+    /** Collapsed thinking+tools header. Same decoration family as ThinkingBlock. */
     data class AssistantProcessSummary(
         val messageId: String,
         val thinkingCount: Int,
@@ -174,9 +188,6 @@ internal sealed class FlatChatItem {
         override val key = FlatKeys.of(FlatKeys.KIND_PROCESS, messageId) + keySuffix
         override val contentType = "process"
         override fun withKeySuffix(suffix: String): FlatChatItem = copy(keySuffix = suffix)
-
-        // Progress can bring a formerly inline tool into the card. Keep its pill actions.
-        val usesToolPill: Boolean get() = thinkingCount == 0 && toolCount == 1
     }
 
     data class AssistantToolUse(
@@ -207,7 +218,7 @@ internal sealed class FlatChatItem {
         override val contentType = "tool"
         override fun withKeySuffix(suffix: String): FlatChatItem = copy(keySuffix = suffix)
     }
-    /** [T-port-fold-tools] One folded run of consecutive tool calls (upstream parity). */
+
     data class AssistantInfo(
         val messageId: String,
         val block: AssistantBlock,
@@ -285,205 +296,6 @@ internal sealed class FlatChatItem {
     }
 }
 
-/** A user turn can span several assistant messages. Its first available anchor keeps card keys stable. */
-internal class ChatRound(val key: String, val hasCards: Boolean)
-
-/** Fold two or more visible steps. Progress contributes no thinking/tool count. */
-private const val SEGMENT_MIN_STEPS = 2
-
-/**
- * [message]'s blocks after the speaker / sub-agent visibility filters.
- * Shared by the round pre-pass and the row loop so the summary bar's counts
- * can never drift from what the rows actually render.
- */
-private fun effectiveBlocks(message: ChatMessage, activeSubAgentToolIds: Set<String>): List<AssistantBlock> {
-    val hideSpeakerTools = !message.speakerName.isNullOrBlank() &&
-        !message.isStreaming && !message.isAwaitingModelResponse
-    if (!hideSpeakerTools && activeSubAgentToolIds.isEmpty()) return message.toolBlocks
-    // completed sub-agent left no trace anywhere on the session page.
-    fun hiddenSubAgent(block: AssistantBlock): Boolean =
-        isSubAgentTranscriptCard(block) &&
-            (block.id in activeSubAgentToolIds || block.id.substringBefore("#sub-") in activeSubAgentToolIds)
-    return message.toolBlocks.filterNot { block ->
-        hiddenSubAgent(block) || (hideSpeakerTools && block.kind == "tool_use")
-    }
-}
-
-private fun lastCancelledToolId(blocks: List<AssistantBlock>): String? =
-    blocks.lastOrNull { it.kind == "tool_use" && it.toolStatus == ToolBlockStatus.CANCELLED }?.id
-
-/**
- * Rounds are projected from [fromIndex]'s round onward: the frozen prefix
- * build needs every round, a live suffix build only its current one.
- * [processCardBoundary] marks the run crossing the split so exactly one side
- * emits its card (see [buildFlatChatItems]).
- */
-private fun splitRounds(
-    messages: List<ChatMessage>,
-    activeSubAgentToolIds: Set<String>,
-    processCardBoundary: Int = -1,
-    // Live suffix builds only emit rows at/after fromIndex; re-folding every
-    // earlier round per streaming tick was O(transcript) with no output.
-    fromIndex: Int = 0,
-): RoundSplit {
-    val scanStart = if (fromIndex <= 0) 0 else {
-        // Start of the round containing fromIndex - 1.
-        var i = (fromIndex - 1).coerceIn(0, messages.lastIndex.coerceAtLeast(0))
-        while (i > 0 && messages[i].role != "user") i--
-        i
-    }
-    val roundOfIdx = IntArray(messages.size - scanStart) { -1 }
-    val rounds = mutableListOf<ChatRound>()
-    val rowsByMessage = mutableMapOf<Int, MessageProcessRows>()
-    var boundarySegment: ProcessSegment? = null
-    var start = scanStart
-    var roundUserId: String? = null
-    var roundFirstAssistantId: String? = null
-    var running = false
-    var roundHasCards = false
-    // An open run accumulates process steps until a visible reply or the end of the round.
-    var segLastMessageIdx = -1
-    var segLastBlockIndex = -1
-    var segFirstKey = ""
-    val segBlocks = mutableMapOf<Int, MutableSet<Int>>()
-    val segSteps = mutableListOf<ProcessStepRef>()
-    var segHasProgress = false
-    var segThinking = 0
-    var segTools = 0
-    var segFailure = false
-    var segMs = 0L
-    var segRunning = false
-    /** [T-prose-does-not-split-process] Reply prose seen: ends RUNNING, not the run. */
-    var segSettledByReply = false
-    var segActivity = ""
-    var segActivityTitle = ""
-    var segStartedAt = 0L
-
-    fun flushSegment(endIdx: Int, settled: Boolean) {
-        if (segSteps.isEmpty()) return
-        // A divider or empty assistant row can sit between the last step and the
-        // split. Only a run that actually closed in the prefix can render there.
-        val deferred = processCardBoundary > 0 && endIdx >= processCardBoundary &&
-            segLastMessageIdx < processCardBoundary
-        val isCard = segSteps.size >= SEGMENT_MIN_STEPS
-        if (isCard || deferred) {
-            roundHasCards = roundHasCards || isCard
-            for ((idx, indices) in segBlocks) {
-                rowsByMessage.getOrPut(idx) { MessageProcessRows() }.ownedBlocks.addAll(indices)
-            }
-            val handOver = deferred && fromIndex == processCardBoundary
-            if (handOver || (!deferred && segLastMessageIdx >= fromIndex)) {
-                val segment = ProcessSegment(
-                    lastMessageIdx = segLastMessageIdx,
-                    firstStepKey = segFirstKey,
-                    isCard = isCard,
-                    thinkingCount = segThinking,
-                    toolCount = segTools,
-                    hasFailure = segFailure,
-                    totalMs = segMs,
-                    steps = segSteps.toList(),
-                    running = !settled && !segSettledByReply && (segRunning || running),
-                    activity = segActivity,
-                    activityTitle = segActivityTitle,
-                    startedAtMs = segStartedAt,
-                )
-                if (handOver) boundarySegment = segment
-                else rowsByMessage.getValue(segLastMessageIdx).cardsAfterBlock[segLastBlockIndex] = segment
-            }
-        }
-        segLastMessageIdx = -1; segLastBlockIndex = -1; segFirstKey = ""
-        segBlocks.clear(); segSteps.clear()
-        segHasProgress = false; segThinking = 0; segTools = 0; segFailure = false; segMs = 0L
-        segRunning = false; segActivity = ""; segActivityTitle = ""; segStartedAt = 0L
-        segSettledByReply = false
-    }
-
-    fun closeRound(endExclusive: Int) {
-        flushSegment(endExclusive, settled = false)
-        val firstAssistant = roundFirstAssistantId ?: return
-        val roundIdx = rounds.size
-        rounds.add(ChatRound(roundUserId ?: firstAssistant, roundHasCards))
-        for (i in start until endExclusive) roundOfIdx[i - scanStart] = roundIdx
-    }
-
-    fun resetRound(newStart: Int) {
-        start = newStart
-        roundUserId = null
-        roundFirstAssistantId = null
-        running = false
-        roundHasCards = false
-    }
-
-    for (idx in scanStart until messages.size) {
-        val raw = messages[idx]
-        if (raw.role == "user") {
-            closeRound(idx)
-            resetRound(idx)
-            roundUserId = raw.id
-        }
-        if (raw.role == "assistant") {
-            if (roundFirstAssistantId == null) roundFirstAssistantId = raw.id
-            if (raw.isStreaming || raw.isAwaitingModelResponse) running = true
-            val blocks = effectiveBlocks(raw, activeSubAgentToolIds)
-            var lastCancelledId: String? = null
-            for ((blockIndex, block) in blocks.withIndex()) {
-                val isThinking = block.kind == "thinking"
-                val isVisibleTool = isAlwaysVisibleProcessTool(block)
-                val isTool = block.kind == "tool_use" && !isVisibleTool
-                val isProgress = block.isText && block.isProcessText && block.content.isNotBlank()
-                // [T-prose-does-not-split-process] Prose ends RUNNING, not the run.
-                if (block.isReplyText && block.content.isNotBlank()) segSettledByReply = true
-                if (isVisibleTool && segHasProgress) {
-                    flushSegment(idx, settled = true)
-                }
-                if (!isThinking && !isTool && !isProgress) continue
-
-                if (segSteps.isEmpty()) {
-                    // Generated text ids can repeat in a new assistant message within the same round.
-                    segFirstKey = if (isProgress) "${raw.id}--${block.id}" else block.id
-                }
-                segLastMessageIdx = idx
-                segLastBlockIndex = blockIndex
-                if (idx >= fromIndex) segBlocks.getOrPut(idx) { mutableSetOf() }.add(blockIndex)
-                segHasProgress = segHasProgress || isProgress
-                if (isThinking || isTool) {
-                    segMs += block.durationMs
-                    if (segStartedAt == 0L && block.startTimeMs > 0L) segStartedAt = block.startTimeMs
-                }
-                val stepRunning = !isProgress && (block.toolStatus in IN_FLIGHT_PROCESS_TOOL_STATUSES ||
-                    (isThinking && raw.isStreaming && blockIndex == blocks.lastIndex))
-                val displayTitle = if (isTool) displayToolTitle(block.toolName, block.toolArgs, block.toolTitle) else ""
-                if (stepRunning) {
-                    segRunning = true
-                    segActivity = if (isThinking) "thinking" else "tool"
-                    segActivityTitle = displayTitle
-                }
-                if (isThinking) segThinking++
-                if (isTool) {
-                    segTools++
-                    if (block.toolStatus == ToolBlockStatus.FAILED) segFailure = true
-                    if (block.toolStatus == ToolBlockStatus.CANCELLED && lastCancelledId == null) {
-                        lastCancelledId = lastCancelledToolId(blocks)
-                    }
-                }
-                segSteps += ProcessStepRef(
-                    id = block.id,
-                    kind = block.kind,
-                    title = if (isTool) displayTitle.ifEmpty { "tool" } else "",
-                    status = block.toolStatus.takeIf { isTool },
-                    durationMs = if (isThinking || isTool) block.durationMs else 0L,
-                    running = stepRunning,
-                    block = block,
-                    messageId = raw.id,
-                    isLastCancelled = isTool && block.id == lastCancelledId,
-                )
-            }
-        }
-    }
-    closeRound(messages.size)
-    return RoundSplit(rounds, scanStart, roundOfIdx, rowsByMessage, boundarySegment)
-}
-
 internal fun buildFlatChatItems(
     messages: List<ChatMessage>,
     // [T-android-perf-logging] Optional — when supplied, emit a progress
@@ -512,32 +324,51 @@ internal fun buildFlatChatItems(
     // message can hold several cards.
     expandedProcessIds: Set<String> = emptySet(),
     activeSubAgentToolIds: Set<String> = emptySet(),
-    // [P-process-card-dup] The frozen prefix hands its still-open run to the live suffix.
+    // [P-process-card-dup] Index the frozen/live builds split at: the frozen
+    // prefix passes its own (truncated) size, the live suffix passes its
+    // fromIndex, and a plain full build leaves the default -1. A process run
+    // whose last block ends exactly at `processCardBoundary - 1` continues
+    // into the streamed message, so BOTH builds would fold it and BOTH would
+    // emit its card row — the "一次运行两张过程卡" the user saw on a resumed
+    // run (two step lists, one stuck ✅ next to one spinner, and collapse
+    // state keyed on a row that disappears the next tick). The rule that
+    // settles it: the row belongs to the side that can actually SEE the run
+    // finish, i.e. the live side. So the frozen build suppresses the row
+    // (while still folding the run's blocks — dropping the fold too would
+    // leak the steps inline beside the live card), and the live build emits
+    // it as the first of its rows. See [ProcessSegment.deferredCard].
     processCardBoundary: Int = -1,
-    keepFragmentShapeIds: Set<String> = emptySet(), // [T-reading-viewport-yank] see keepFragmentsFor
+    keepFragmentShapeIds: Set<String> = emptySet(), // [T-reading-viewport-yank] painted turns keep fragment rows
 ): List<FlatChatItem> {
-    if (fromIndex >= messages.size) return emptyList()
     val out = mutableListOf<FlatChatItem>()
-    // Frozen keys are a read-only membership check, not a set to copy per tick.
-    val usedKeys = mutableSetOf<String>()
+    val usedKeys = if (seedKeys.isEmpty()) mutableSetOf() else seedKeys.toMutableSet()
     val roundSplit = if (foldAiProcess) {
         splitRounds(messages, activeSubAgentToolIds, processCardBoundary, fromIndex)
     } else null
-    val lastAssistantIdx = (messages.lastIndex downTo fromIndex).firstOrNull { messages[it].role == "assistant" } ?: -1
+    // [P-process-card-dup] The card the frozen prefix handed to this suffix
+    // build: its run stops at the last frozen message, so its natural row
+    // position (that message's blocks) is outside `fromIndex` and would
+    // otherwise never be emitted at all. It goes first — directly after the
+    // frozen steps it summarises and before the streamed reply that followed
+    // them, which is exactly where a full single-pass build would have put it.
+    val boundaryCard: Pair<ChatRound, ProcessSegment>? = if (roundSplit != null && fromIndex > 0 &&
+        processCardBoundary == fromIndex
+    ) {
+        roundSplit.roundAt(fromIndex - 1)?.let { round ->
+            round.segments.firstOrNull { it.deferredCard && it.lastMessageIdx == fromIndex - 1 }
+                ?.let { round to it }
+        }
+    } else null
     fun dedupe(item: FlatChatItem): FlatChatItem {
         // Defensive: duplicated keys crash LazyColumn. If any slip through, suffix
         // a counter until unique. This should never fire if upstream dedup is
         // correct. The suffix is appended to the KEY only — never to
         // message.id / messageId (that used to desync every key consumer; see
         // FlatKeys KDoc).
-        if (item.key !in seedKeys && usedKeys.add(item.key)) return item
+        if (usedKeys.add(item.key)) return item
         var n = 2
-        while (true) {
-            val suffix = "#$n"
-            val key = item.key + suffix
-            if (key !in seedKeys && usedKeys.add(key)) return item.withKeySuffix(suffix)
-            n++
-        }
+        while (!usedKeys.add(item.key + "#$n")) n++
+        return item.withKeySuffix("#$n")
     }
     // The card row for one process run. Both emission sites (the run's own
     // last block, and the boundary hand-over below) build it here so the two
@@ -548,7 +379,7 @@ internal fun buildFlatChatItems(
         // [T-flatkeys-invariants] The composite lands in FlatKeys.of's messageId slot
         // (':'/'#' rejected) — escape parts INJECTIVELY: a lossy '-' rewrite coupled
         // "grep:121"/"grep-121" fold state; '%' goes FIRST, the key is never decoded.
-        val cardKey = "${round.key}--${segment.firstStepKey}".replace("%", "%25").replace(":", "%3A").replace("#", "%23")
+        val cardKey = "${round.key}--${segment.firstBlockId}".replace("%", "%25").replace(":", "%3A").replace("#", "%23")
         return FlatChatItem.AssistantProcessSummary(
             messageId = cardKey,
             thinkingCount = segment.thinkingCount,
@@ -563,35 +394,15 @@ internal fun buildFlatChatItems(
             startedAtMs = segment.startedAtMs,
         )
     }
-    if (fromIndex < messages.size && roundSplit != null) roundSplit.boundarySegment?.let { segment ->
-        val row = if (segment.isCard) {
-            processCard(checkNotNull(roundSplit.roundAt(segment.lastMessageIdx)), segment)
-        } else {
-            val step = segment.steps.single()
-            val message = messages[segment.lastMessageIdx]
-            when (step.kind) {
-                "text" -> FlatChatItem.AssistantProcessText(step.messageId, step.block)
-                "thinking" -> FlatChatItem.AssistantThinking(
-                    messageId = step.messageId,
-                    block = step.block,
-                    isLast = true,
-                    messageIsStreaming = message.isStreaming,
-                    messageThinkingLevel = message.thinkingLevel,
-                )
-                else -> FlatChatItem.AssistantToolUse(
-                    messageId = step.messageId,
-                    block = step.block,
-                    allToolBlocks = effectiveBlocks(message, activeSubAgentToolIds).filter { it.kind == "tool_use" },
-                    isLastCancelled = step.isLastCancelled,
-                )
-            }
-        }
-        out.add(dedupe(row))
-    }
-    var prevNonSystem = (fromIndex - 1 downTo 0).firstNotNullOfOrNull { idx ->
-        messages[idx].takeUnless { it.role == "system" }
-    }
     for (idx in fromIndex until messages.size) {
+        // [P-process-card-dup] The card the frozen prefix deferred to this
+        // suffix build lands FIRST, ahead of every row of the streamed
+        // message: under reverseLayout that puts it directly below the steps
+        // it summarises and above the reply that followed them — the same
+        // order a single-pass build produces.
+        if (idx == fromIndex) {
+            boundaryCard?.let { (round, segment) -> out.add(dedupe(processCard(round, segment))) }
+        }
         val rawMessage = messages[idx]
         // Speaker / sub-agent visibility filters live in [effectiveBlocks] so
         // the round pre-pass and this row loop can never disagree about what
@@ -616,7 +427,6 @@ internal fun buildFlatChatItems(
             // gap — back-to-back candidate / queued sends otherwise have no
             // AssistantHeader between them and visually merge.
             out.add(dedupe(FlatChatItem.UserBubble(message)))
-            prevNonSystem = message
             continue
         }
         // System messages (slash-command notices, compact divider, etc.) render
@@ -624,6 +434,12 @@ internal fun buildFlatChatItems(
         // the assistant header so each info block stands on its own. Mirrors
         // iOS systemDividerRow / compactDividerRow.
         val isSystem = message.role == "system"
+        val joinedMarkdown = run {
+            val parts = message.toolBlocks
+                .filter { it.kind == "text" && it.content.isNotEmpty() }
+                .joinToString("\n\n") { it.content }
+            if (parts.isNotEmpty()) parts else message.content
+        }
         // T83: when Resume creates a fresh assistant bubble after the user
         // stopped a streaming turn, the previous (cancelled) assistant
         // message is right before this one in the list. Visually they should
@@ -632,50 +448,67 @@ internal fun buildFlatChatItems(
         // dividers, not as separate speaker turns. iOS achieves this by
         // reusing the existing ChatMessage in runAgentLoop(resumingAt:);
         // we reach the same end-result at the render layer.
-        // Resume reuses the previous assistant turn. A different group-chat
-        // speaker still gets their own header.
+        val prevNonSystem = (idx - 1 downTo 0).asSequence()
+            .map { messages[it] }
+            .firstOrNull { it.role != "system" }
+        // Resume reuses the previous assistant turn, so a second unnamed bubble
+        // must not grow a second soul header. A different group-chat speaker
+        // is a new person and always gets their own mark. Same name means the
+        // same model continued, not a new participant.
         val prevSpeaker = prevNonSystem?.speakerName?.trim().orEmpty()
         val thisSpeaker = message.speakerName?.trim().orEmpty()
         val isResumeContinuation = prevNonSystem?.role == "assistant" && prevSpeaker == thisSpeaker
-        if (!isSystem) prevNonSystem = message
 
         val blocks = message.toolBlocks
         val toolPillBlocks = blocks.filter { it.kind == "tool_use" }
         val lastThinkingId = blocks.lastOrNull { it.kind == "thinking" }?.id
-        val lastTextIdx = blocks.indexOfLast { it.isReplyText && it.content.isNotBlank() }
-        val legacyContent = if (blocks.any { it.isText }) "" else message.content
-        // Reuse a lone reply block's String. Only multi-block replies need a join,
-        // shared by all fragments; provisional text is never part of that join.
-        val replyText = when {
-            lastTextIdx < 0 -> ""
-            blocks.indexOfFirst { it.isReplyText && it.content.isNotBlank() } == lastTextIdx -> blocks[lastTextIdx].content
-            else -> AssistantReplyText.joined(blocks)
-        }
-        // Only the last cancelled tool gets the full-turn Retry button.
-        val cancelledToolId = lastCancelledToolId(toolPillBlocks)
-        val round = if (isSystem) null else roundSplit?.roundAt(idx)
-        val processRows = roundSplit?.rowsByMessage?.get(idx)
-        val ownedBlocks = processRows?.ownedBlocks.orEmpty()
-        val roundFolded = round?.hasCards == true
+        val lastTextIdx = blocks.indexOfLast { it.kind == "text" }
+        val hasAnyTextBlock = lastTextIdx >= 0
+        // Only the last cancelled tool_use in the message gets the Retry button —
+        // retryLast() re-runs the whole turn, so one button is enough.
+        val lastCancelledToolId = blocks.lastOrNull { it.kind == "tool_use" && it.toolStatus == ToolBlockStatus.CANCELLED }?.id
+        // [T-android-round-collapse] One expression replaces the old
+        // per-message fold state (hasFoldableProcess + liveThinkingId +
+        // processExpanded): a running round is always open (effectiveExpanded
+        // = isRunning || expanded), a finished round folds unless the user
+        // expanded it, and rounds with ≤ 2 foldable steps never fold at all.
+        // roundSplit is null when folding is off, so roundFolded is false.
+        val round = roundSplit?.roundAt(idx)
+        // [P-process-card] Every process run of ≥ 2 steps is a card, running
+        // ones included — an in-flight tool counts as a step of its run, it
+        // does not stay in the list beside the card. Its steps leave the
+        // list for good — expanding the card renders them INSIDE the card.
+        // A card the user has not opened folds its steps; a card they opened
+        // (its own key, not the round's) keeps them in the card either way.
+        //
+        // [P-process-card-single-step] foldedBlockIds is BLOCK-level: only
+        // the blocks of runs that actually became cards. A run below the
+        // 2-step threshold (a lone thinking before reply text) never cards,
+        // so its blocks stay OUT of foldedBlockIds and must keep rendering
+        // inline — the old `!roundFolded || in keepVisibleIds` gate hid
+        // them whenever ANY card existed in the round, which silently
+        // dropped the lone thinking (user: "只有一步思考的气泡被丢弃了").
+        val foldedBlockIds: Set<String> =
+            if (round == null || isSystem) emptySet() else round.segments.flatMapTo(mutableSetOf()) { it.blockIds }
+        val roundFolded = foldedBlockIds.isNotEmpty()
+        val replyText = AssistantReplyText.joined(blocks)
         // [T-android-fold-toolonly-blank] A turn whose entire visible payload
         // is completed thinking/tool cards collapses into the process summary.
         // Emitting the AssistantHeader row above an otherwise empty turn left
         // header padding + spacedBy(2.dp) rendered as a large blank band in the
         // reverse-layout list. Compute whether anything besides the summary
         // will actually render and skip the header when it will not.
-        val headerHiddenByFold = roundFolded && legacyContent.isBlank() && message.error == null &&
-            blocks.withIndex().none { (index, block) ->
-                when (block.kind) {
-                    "text" -> if (block.isProcessText) {
-                        block.content.isNotBlank() && index !in ownedBlocks
-                    } else block.content.isNotEmpty()
-                    "info" -> true
-                    "thinking" -> index !in ownedBlocks
-                    "tool_use" -> index !in ownedBlocks &&
-                        shouldShowProcessToolRow(block, showCompletedToolCards, foldAiProcess)
-                    else -> false
-                }
+        val headerVisibleInBlocks = blocks.any { block ->
+            when (block.kind) {
+                "text" -> block.content.isNotEmpty()
+                "info" -> true
+                "thinking" -> block.id !in foldedBlockIds
+                "tool_use" -> block.id !in foldedBlockIds &&
+                    shouldShowProcessToolRow(block, showCompletedToolCards, foldAiProcess)
+                else -> false
             }
+        }
+        val headerHiddenByFold = roundFolded && !headerVisibleInBlocks && message.content.isBlank() && message.error == null
         if (!isSystem && !isResumeContinuation && !headerHiddenByFold) {
             out.add(dedupe(FlatChatItem.AssistantHeader(
                 message.id,
@@ -686,11 +519,7 @@ internal fun buildFlatChatItems(
         blocks.forEachIndexed { index, block ->
             when (block.kind) {
                 "text" -> {
-                    if (block.isProcessText) {
-                        if (block.content.isNotBlank() && index !in ownedBlocks) {
-                            out.add(dedupe(FlatChatItem.AssistantProcessText(message.id, block)))
-                        }
-                    } else if (block.content.isNotEmpty()) {
+                    if (block.content.isNotEmpty()) {
                         val isLastText = index == lastTextIdx
                         // Pattern A: split this text block's content into
                         // independent markdown fragments so each becomes its
@@ -727,7 +556,11 @@ internal fun buildFlatChatItems(
                         // boundary that warrants coalesce is "a NEWER
                         // message exists below this one". Until then the key
                         // set the user is scrolled into stays valid.
-                        val fragments = if (isLastText && keepFragmentsFor(idx >= lastAssistantIdx, message.id, keepFragmentShapeIds)) rawFragments else coalesceMarkdownFragments(rawFragments)
+                        // [T-android-flatitems-sublist-cme] Index scan, not
+                        // messages.subList().all{} — subList shares the
+                        // parent's modCount and threw CME when the backing
+                        // list changed under it.
+                        val fragments = if (isLastText && keepFragmentsFor(idx, messages, message.id, keepFragmentShapeIds)) rawFragments else coalesceMarkdownFragments(rawFragments)
                         if (fragments.isEmpty()) {
                             // Defensive: if the splitter returns nothing for
                             // a non-empty input (shouldn't happen), fall back
@@ -739,7 +572,7 @@ internal fun buildFlatChatItems(
                                 blockIndex = 0,
                                 isLastBlockOfMessage = isLastText && message.isStreaming,
                                 messageIsStreaming = message.isStreaming && isLastText,
-                                messageMarkdown = replyText,
+                                messageMarkdown = joinedMarkdown,
                                 showTranslate = !message.isStreaming && block.content.isNotBlank() && (!roundFolded || isLastText),
                                 segmentText = if (roundFolded && isLastText) replyText else block.content,
                                 translateWholeReply = roundFolded && isLastText && !message.isStreaming && block.content.isNotBlank(),
@@ -754,7 +587,7 @@ internal fun buildFlatChatItems(
                                     blockIndex = fragIdx,
                                     isLastBlockOfMessage = isLastText && isLastFragOfText,
                                     messageIsStreaming = message.isStreaming && isLastText,
-                                    messageMarkdown = replyText,
+                                    messageMarkdown = joinedMarkdown,
                                     showTranslate = isLastFragOfText && !message.isStreaming && block.content.isNotBlank() && (!roundFolded || isLastText),
                                     segmentText = if (roundFolded && isLastText && isLastFragOfText) replyText
                                         else if (isLastFragOfText) block.content else "",
@@ -768,7 +601,7 @@ internal fun buildFlatChatItems(
                     // [P-process-card-single-step] Block-level gate: a
                     // thinking block not owned by any card renders inline,
                     // whether or not sibling runs in the round carded.
-                    if (index !in ownedBlocks) {
+                    if (block.id !in foldedBlockIds) {
                         out.add(dedupe(FlatChatItem.AssistantThinking(
                             messageId = message.id,
                             block = block,
@@ -791,7 +624,7 @@ internal fun buildFlatChatItems(
                         messageId = message.id,
                         block = block,
                     )))
-                    index !in ownedBlocks && shouldShowProcessToolRow(
+                    block.id !in foldedBlockIds && shouldShowProcessToolRow(
                         block,
                         showCompletedToolCards = showCompletedToolCards,
                         foldAiProcess = foldAiProcess,
@@ -799,13 +632,23 @@ internal fun buildFlatChatItems(
                         messageId = message.id,
                         block = block,
                         allToolBlocks = toolPillBlocks,
-                        isLastCancelled = block.id == cancelledToolId,
+                        isLastCancelled = block.id == lastCancelledToolId,
                     )))
                 }
             }
-            // Put the card just after the last step and before the reply.
-            if (round != null) processRows?.cardsAfterBlock?.get(index)?.let { segment ->
-                out.add(dedupe(processCard(round, segment)))
+            // [P-process-card] The card follows the run's LAST block, so under
+            // reverseLayout it sits visually ABOVE the reply that comes next.
+            if (round != null && !isSystem) {
+                // [P-process-card-dup] A `deferredCard` run is the one the
+                // frozen prefix handed to this build — its row is emitted at
+                // the head of the live rows instead, never down here at a
+                // message the suffix build does not render.
+                val segment = round.segments.firstOrNull {
+                    it.lastMessageIdx == idx && it.lastBlockId == block.id && !it.deferredCard
+                }
+                if (segment != null) {
+                    out.add(dedupe(processCard(round, segment)))
+                }
             }
         }
 
@@ -826,7 +669,7 @@ internal fun buildFlatChatItems(
         // A null thinkingLevel snapshot falls back to the chat's CURRENT
         // level in the renderer, which this pure builder can't read — treat
         // it as visible (legacy messages; conservative, old behavior).
-        val hasVisibleContent = legacyContent.isNotEmpty() || blocks.any {
+        val hasVisibleContent = message.content.isNotEmpty() || blocks.any {
             when (it.kind) {
                 "info" -> false
                 // [T-android-thinking-forced-visible] A thinking block with
@@ -835,7 +678,7 @@ internal fun buildFlatChatItems(
                 // visible content for the typing indicator. Empty block =
                 // still waiting, same as before.
                 "thinking" -> it.content.isNotBlank()
-                "text" -> if (it.isProcessText) it.content.isNotBlank() else it.content.isNotEmpty()
+                "text" -> it.content.isNotEmpty()
                 else -> true // tool_use pills render immediately
             }
         }
@@ -843,13 +686,18 @@ internal fun buildFlatChatItems(
             out.add(dedupe(FlatChatItem.AssistantTyping(message.id)))
         }
 
-        // Legacy messages store their reply in content, without any text blocks.
-        if (legacyContent.isNotEmpty()) {
-            out.add(dedupe(FlatChatItem.AssistantLegacyContent(message.id, legacyContent, message.isStreaming)))
+        // Legacy fallback: pre-migration sessions stored all text in message.content
+        // with no text-kind blocks. Render it after blocks in that case only.
+        if (!hasAnyTextBlock && message.content.isNotEmpty()) {
+            out.add(dedupe(FlatChatItem.AssistantLegacyContent(
+                messageId = message.id,
+                content = message.content,
+                isStreaming = message.isStreaming,
+            )))
         }
 
         // Inline error banner — [T-stale-sticker] tail assistant row only.
-        message.error?.takeIf { idx == lastAssistantIdx }?.let {
+        message.error?.takeIf { idx == messages.indexOfLast { m -> m.role == "assistant" } }?.let {
             out.add(dedupe(FlatChatItem.AssistantError(message.id, it)))
         }
 
@@ -860,7 +708,9 @@ internal fun buildFlatChatItems(
         // mutating files mid-turn corrupts agent state. Aggregation is
         // pure (tool blocks only); checkpoint resolution is deferred to
         // undo time in the ViewModel.
-        if (!message.isStreaming && idx == lastAssistantIdx) {
+        if (!message.isStreaming &&
+            idx == messages.indexOfLast { m -> m.role == "assistant" }
+        ) {
             val changes = TurnChanges.collect(message.toolBlocks)
             if (changes.isNotEmpty()) {
                 out.add(dedupe(FlatChatItem.AssistantTurnChanges(message.id, changes)))
@@ -894,8 +744,7 @@ internal val ChatRowDefaultGap: Dp = 8.dp
 internal fun isProcessRow(item: FlatChatItem): Boolean =
     item is FlatChatItem.AssistantThinking ||
         item is FlatChatItem.AssistantToolUse ||
-        item is FlatChatItem.AssistantProcessSummary ||
-        item is FlatChatItem.AssistantProcessText
+        item is FlatChatItem.AssistantProcessSummary
 
 private fun isTextRow(item: FlatChatItem): Boolean =
     item is FlatChatItem.AssistantMarkdownBlock
@@ -925,7 +774,7 @@ internal fun flatItemTopGap(prev: FlatChatItem?, cur: FlatChatItem): Dp = when {
 internal fun hasReplyTextAfter(blocks: List<AssistantBlock>, idx: Int): Boolean {
     for (i in idx + 1 until blocks.size) {
         val b = blocks[i]
-        if (b.isReplyText && b.content.isNotBlank()) return true
+        if (b.kind == "text" && b.content.isNotBlank()) return true
     }
     return false
 }

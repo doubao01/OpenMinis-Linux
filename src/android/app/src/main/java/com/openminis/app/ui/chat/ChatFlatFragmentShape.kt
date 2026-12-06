@@ -17,10 +17,17 @@ package com.openminis.app.ui.chat
  * row-count budget that motivation existed for.
  */
 internal fun keepFragmentsFor(
-    isLastAssistantTurn: Boolean,
+    idx: Int,
+    messages: List<ChatMessage>,
     messageId: String,
     keepShapeIds: Set<String>,
-): Boolean = isLastAssistantTurn || messageId in keepShapeIds
+): Boolean {
+    // Index scan, not subList().all{}: subList shares the parent's modCount and
+    // threw CME when the backing list changed under it.
+    val isLastAssistantTurn = idx == messages.lastIndex ||
+        (idx + 1 until messages.size).all { messages[it].role != "assistant" }
+    return isLastAssistantTurn || messageId in keepShapeIds
+}
 
 /** [T-reading-viewport-yank] Session-scoped set behind [keepFragmentsFor]. */
 @androidx.compose.runtime.Composable

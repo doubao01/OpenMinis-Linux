@@ -34,6 +34,7 @@ import com.openminis.app.ui.theme.m3Icon
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
+import com.openminis.app.ui.theme.m3Icon
 
 /**
  * Last-ink report for [TranslateCorner]. Only the highest token from the

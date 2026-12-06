@@ -130,9 +130,7 @@ class MainActivity : ComponentActivity() {
     // carries the in-app theme_mode into the uiMode the XML theme resolves
     // against, so the pre-Compose first frame matches the in-app theme too.
     override fun attachBaseContext(newBase: android.content.Context) {
-        super.attachBaseContext(
-            com.openminis.app.i18n.ThemeModeWrap.wrap(com.openminis.app.i18n.LocaleWrap.wrap(newBase)),
-        )
+        super.attachBaseContext(com.openminis.app.i18n.ThemeModeWrap.wrap(com.openminis.app.i18n.LocaleWrap.wrap(newBase)))
     }
 
     /**

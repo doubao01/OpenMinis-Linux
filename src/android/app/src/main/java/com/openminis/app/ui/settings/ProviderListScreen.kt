@@ -639,6 +639,18 @@ fun ProviderListScreen(
         }
     }
 
+    if (embedded) {
+        EmbeddedSectionScaffold(actions = listActions, scroll = true) {
+            listBody()
+        }
+    } else {
+        SettingsScaffold(
+            title = stringResource(R.string.provider_list_providers),
+            onBack = null,
+            actions = listActions,
+        ) { listBody() }
+    }
+
     // [#24] Export confirmation: keys default OFF, plaintext risk shown on flip.
     if (showExportDialog) {
         ProviderExportDialog(

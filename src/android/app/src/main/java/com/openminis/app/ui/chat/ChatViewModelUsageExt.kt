@@ -42,6 +42,14 @@ internal data class MessageUsageStats(
      * the three-tier time tier in the usage footer formats it.
      */
     val createdAtMs: Long? = null,
+    /**
+     * [T-thinking-tokens-only] True when this reply SHOWS a non-blank thinking
+     * block (standalone or folded into a process card). A billed
+     * `reasoning_tokens` count with this false is exactly the "gateway
+     * reasoned but stripped the body" case the footer must explain.
+     * Not persisted — computed per publication in [computeUsageFooterRows].
+     */
+    val thinkingTextShown: Boolean = false,
 ) {
     val promptTotalTokens: Int get() = inputTokens + cacheReadTokens + cacheCreationTokens
 
@@ -188,13 +196,31 @@ internal fun computeUsageFooterRows(
 ): Map<String, MessageUsageStats> {
     if (usageByMessageId.isEmpty() || flatItems.isEmpty()) return emptyMap()
     val lastKeyByMessage = HashMap<String, String>()
+    // [T-thinking-tokens-only] Which replies actually SHOW a non-blank thinking
+    // block. A billed `reasoning_tokens` count with none of them is exactly the
+    // "gateway reasoned but stripped the body" case the footer must explain.
+    val thinkingShownIds = HashSet<String>()
     for (item in flatItems) {
         val messageId = FlatKeys.parse(item.key)?.messageId ?: continue
         lastKeyByMessage[messageId] = item.key
+        if (item is FlatChatItem.AssistantThinking && item.block.content.isNotBlank()) {
+            thinkingShownIds += messageId
+        }
+        // [T-thinking-tokens-only-card] Thinking folded into a process card
+        // renders INSIDE it, never as a standalone AssistantThinking.
+        // Checking only that item reported "reasoned but no body" for a reply
+        // whose body the user could read once the card expanded.
+        if (item is FlatChatItem.AssistantProcessSummary &&
+            item.steps.any { it.kind == "thinking" && it.block.content.isNotBlank() }
+        ) {
+            thinkingShownIds += messageId
+        }
     }
     val out = HashMap<String, MessageUsageStats>()
     for ((messageId, stats) in usageByMessageId) {
-        lastKeyByMessage[messageId]?.let { out[it] = stats }
+        lastKeyByMessage[messageId]?.let { key ->
+            out[key] = stats.copy(thinkingTextShown = messageId in thinkingShownIds)
+        }
     }
     return out
 }

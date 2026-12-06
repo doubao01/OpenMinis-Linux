@@ -14,6 +14,7 @@ import com.openminis.app.ui.settings.AddModelsToGroupScreen
 import com.openminis.app.ui.settings.AddProviderScreen
 import com.openminis.app.ui.settings.ModelConnectionScreen
 import com.openminis.app.ui.settings.ModelEntryDetailScreen
+import com.openminis.app.ui.settings.ModelConnectionScreen
 import com.openminis.app.ui.settings.ModelGroupDetailScreen
 import com.openminis.app.ui.settings.ModelGroupsScreen
 import com.openminis.app.ui.settings.ProviderDetailScreen
