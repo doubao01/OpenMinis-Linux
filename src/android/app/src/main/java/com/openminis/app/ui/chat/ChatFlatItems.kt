@@ -727,7 +727,7 @@ internal fun buildFlatChatItems(
                         // boundary that warrants coalesce is "a NEWER
                         // message exists below this one". Until then the key
                         // set the user is scrolled into stays valid.
-                        val fragments = if (isLastText && keepFragmentsFor(idx >= lastAssistantIdx, message.id, keepFragmentShapeIds)) rawFragments else coalesceMarkdownFragments(rawFragments)
+                        val fragments = if (isLastText && keepFragmentsFor(idx, messages, message.id, keepFragmentShapeIds)) rawFragments else coalesceMarkdownFragments(rawFragments)
                         if (fragments.isEmpty()) {
                             // Defensive: if the splitter returns nothing for
                             // a non-empty input (shouldn't happen), fall back
