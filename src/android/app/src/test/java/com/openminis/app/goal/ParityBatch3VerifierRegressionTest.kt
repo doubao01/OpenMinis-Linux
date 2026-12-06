@@ -87,7 +87,7 @@ class ParityBatch3VerifierRegressionTest {
         // on the new session (a leaked count would have forced earlier).
         val forced = manager.completeByModelVerified("s2", listOf("done", "pending"))
         assertTrue(forced is GoalManager.VerifiedCompletion.Forced)
-        assertTrue((forced as GoalManager.VerifiedCompletion.Forced).forcedReason.contains("0/2 done"))
+        assertTrue((forced as GoalManager.VerifiedCompletion.Forced).forcedReason.contains("1/2 done"))
         assertTrue(fake.rows["s2"]!!.status == com.openminis.app.data.db.GoalStatus.COMPLETE)
     }
 
