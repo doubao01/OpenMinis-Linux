@@ -42,6 +42,28 @@ import org.json.JSONObject
  *   trimmed to its tail, and nothing from the sandbox file system is
  *   exposed (`ls`/readFile-style routes do not exist here).
  */
+object WebPanelHost {
+    /**
+     * [T-web-readonly-panel] The running panel instance, or null before
+     * boot / after a failed start. Hosted here (not as a field on MinisApp)
+     * so the app class keeps no panel plumbing — it is already at the
+     * architecture policy's line cap.
+     */
+    @Volatile
+    var running: WebPanelServer? = null
+        private set
+
+    /** Boot from the app class; failure stays silent (the panel is optional). */
+    fun boot(app: android.content.Context, repository: com.openminis.app.data.repository.ChatRepository) {
+        runCatching {
+            WebPanelServer(app.applicationContext).also { server ->
+                server.startWithRepository(app, repository)
+                running = server
+            }
+        }
+    }
+}
+
 class WebPanelServer(
     private val context: Context,
     private val port: Int = DEFAULT_PORT,
@@ -140,6 +162,41 @@ class WebPanelServer(
         stopped = true
         runCatching { serverSocket?.close() }
         acceptJob?.cancel()
+    }
+
+    /**
+     * [T-web-readonly-panel] Bootstrap seam used by MinisApp: wires the
+     * ChatRepository-backed data source and starts the server. Kept HERE so
+     * the app class stays under the architecture policy's new-file line cap
+     * — the panel owns its own plumbing.
+     */
+    fun startWithRepository(app: android.app.Application, repository: com.openminis.app.data.repository.ChatRepository) {
+        start(object : PanelData {
+            override suspend fun sessionsJson(): JSONArray {
+                val arr = JSONArray()
+                for (s in repository.listSessions()) {
+                    arr.put(
+                        JSONObject()
+                            .put("id", s.id)
+                            .put("title", s.title)
+                            .put("updatedAt", s.updatedAt),
+                    )
+                }
+                return arr
+            }
+
+            override suspend fun messagesJson(sessionId: String, limit: Int): JSONArray {
+                val arr = JSONArray()
+                for (m in repository.loadMessagesTail(sessionId, limit)) {
+                    arr.put(
+                        JSONObject()
+                            .put("role", m.role)
+                            .put("text", m.partsJson.take(20_000)),
+                    )
+                }
+                return arr
+            }
+        })
     }
 
     // Suspend: reads the repository seams inside; every caller runs in a
