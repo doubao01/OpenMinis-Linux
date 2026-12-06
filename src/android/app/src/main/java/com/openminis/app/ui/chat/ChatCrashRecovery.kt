@@ -1,6 +1,7 @@
 package com.openminis.app.ui.chat
 
 import android.content.Context
+import com.openminis.app.R
 import androidx.compose.material3.SnackbarHostState
 
 /**

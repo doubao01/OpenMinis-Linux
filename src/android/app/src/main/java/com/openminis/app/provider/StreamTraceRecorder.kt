@@ -1,5 +1,7 @@
 package com.openminis.app.provider
 
+private const val MAX_RAW_SSE_CHARS = 4000
+
 import android.content.Context
 import com.openminis.app.data.model.LLMStreamChunk
 import com.openminis.app.logging.AppLogger
@@ -58,6 +60,40 @@ object StreamTraceRecorder {
         baseDir = dir(context)
     }
 
+    /**
+     * [T-thinking-request-trace] Record the OUTGOING request body once per
+     * request, as one `{"kind":"request", …}` line in the same session file.
+     *
+     * Why this exists: the chunk trace can prove what the model streamed but
+     * not what we ASKED for. "Thinking never shows up" has two very different
+     * causes — the request never carried a reasoning parameter, or it carried
+     * one the endpoint ignored — and without the outgoing body those are
+     * indistinguishable from the outside. Only the thinking-relevant keys are
+     * recorded, so the trace stays small and never contains conversation
+     * content.
+     */
+    fun recordRequest(body: org.json.JSONObject) {
+        if (!enabled) return
+        val relevant = listOf("thinking", "reasoning", "reasoning_effort", "enable_thinking", "include_reasoning")
+        val captured = org.json.JSONObject()
+        relevant.forEach { key -> if (body.has(key)) captured.put(key, body.get(key)) }
+        runCatching {
+            val f = file.get() ?: synchronized(this) {
+                file.get() ?: baseDir.let { dir ->
+                    dir?.mkdirs()
+                    File(dir, "trace_${dateFormat.get().format(Date())}.jsonl")
+                }.also { file.set(it) }
+            }
+            val line = org.json.JSONObject()
+                .put("kind", "request")
+                .put("keys", org.json.JSONArray(body.keys().asSequence().toList()))
+                .put("thinkingParams", captured)
+            f.appendText(line.toString() + "\n")
+        }.onFailure {
+            AppLogger.error(TAG, "stream trace request write failed: ${it.message}")
+        }
+    }
+
     /** One JSON line per chunk; new file per recording session. */
     fun record(chunk: LLMStreamChunk) {
         if (!enabled) return
@@ -71,6 +107,39 @@ object StreamTraceRecorder {
             f.appendText(StreamTrace.encodeChunk(chunk).toString() + "\n")
         }.onFailure {
             AppLogger.error(TAG, "stream trace write failed: ${it.message}")
+        }
+    }
+
+    /**
+     * [T-thinking-raw-sse] Record one RAW SSE event payload (already re-joined
+     * from its `data:` lines) when tracing is on.
+     *
+     * Why: [record] captures only the chunks OUR parser produced, so "no
+     * thinking chunk" cannot distinguish "the endpoint sent none" from "the
+     * endpoint sent reasoning in a field we do not read". The raw line settles
+     * that question in one request. Truncated per event so a huge delta cannot
+     * bloat the trace; nothing is written when tracing is off.
+     */
+    fun recordRawSse(payload: String) {
+        if (!enabled) return
+        runCatching {
+            val clipped = if (payload.length <= MAX_RAW_SSE_CHARS) {
+                payload
+            } else {
+                payload.take(MAX_RAW_SSE_CHARS) + "…(clipped)"
+            }
+            val line = org.json.JSONObject()
+                .put("kind", "raw_sse")
+                .put("data", clipped)
+            val f = file.get() ?: synchronized(this) {
+                file.get() ?: baseDir.let { dir ->
+                    dir?.mkdirs()
+                    File(dir, "trace_${dateFormat.get().format(Date())}.jsonl")
+                }.also { file.set(it) }
+            }
+            f.appendText(line.toString() + "\n")
+        }.onFailure {
+            AppLogger.error(TAG, "stream trace raw write failed: ${it.message}")
         }
     }
 
