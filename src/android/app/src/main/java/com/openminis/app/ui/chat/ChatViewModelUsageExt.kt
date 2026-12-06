@@ -43,6 +43,13 @@ internal data class MessageUsageStats(
      */
     val createdAtMs: Long? = null,
     /**
+     * [T-thinking-tokens-only] Billed reasoning tokens, from
+     * `completion_tokens_details.reasoning_tokens` — a gateway may reason
+     * server-side and STILL strip the reasoning body, so this counts money
+     * the user spent thinking even when no thinking text ever renders.
+     */
+    val reasoningTokens: Int = 0,
+    /**
      * [T-thinking-tokens-only] True when this reply SHOWS a non-blank thinking
      * block (standalone or folded into a process card). A billed
      * `reasoning_tokens` count with this false is exactly the "gateway
@@ -55,6 +62,10 @@ internal data class MessageUsageStats(
 
     /** True when any cache counter is populated — gates the cache segment. */
     val hasCacheData: Boolean get() = cacheReadTokens > 0 || cacheCreationTokens > 0
+
+    /** [T-thinking-tokens-only] Billed reasoning with no readable thinking body. */
+    val hasReasoningWithoutText: Boolean
+        get() = reasoningTokens > 0 && !thinkingTextShown
 
     /** True when the row carries anything worth rendering. */
     val hasData: Boolean get() = inputTokens > 0 || outputTokens > 0 || hasCacheData
@@ -73,6 +84,11 @@ internal data class MessageUsageStats(
         outputTokens = outputTokens + other.outputTokens,
         cacheReadTokens = cacheReadTokens + other.cacheReadTokens,
         cacheCreationTokens = cacheCreationTokens + other.cacheCreationTokens,
+        reasoningTokens = reasoningTokens + other.reasoningTokens,
+        // [T-thinking-tokens-only] The flag survives a merge only when EVERY
+        // row showed its body — one stripped reply flips the merged footer
+        // back to "reasoned without text".
+        thinkingTextShown = thinkingTextShown && other.thinkingTextShown,
         // Sum only when every merged row carried a window — one missing window
         // would otherwise divide summed tokens by a partial duration.
         streamDurationMs = if (streamDurationMs != null && other.streamDurationMs != null) {
@@ -96,6 +112,7 @@ internal data class MessageUsageStats(
                     outputTokens = obj.optInt("outputTokens", 0),
                     cacheReadTokens = obj.optInt("cacheReadTokens", 0),
                     cacheCreationTokens = obj.optInt("cacheCreationTokens", 0),
+                    reasoningTokens = obj.optInt("reasoningTokens", 0),
                     streamDurationMs = obj.optLong("streamDurationMs", 0L).takeIf { it > 0L },
                 )
             } catch (_: Exception) {
