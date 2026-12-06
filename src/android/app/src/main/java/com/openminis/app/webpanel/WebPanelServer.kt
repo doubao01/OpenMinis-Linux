@@ -170,7 +170,7 @@ class WebPanelServer(
      * the app class stays under the architecture policy's new-file line cap
      * — the panel owns its own plumbing.
      */
-    fun startWithRepository(app: android.app.Application, repository: com.openminis.app.data.repository.ChatRepository) {
+    fun startWithRepository(context: android.content.Context, repository: com.openminis.app.data.repository.ChatRepository) {
         start(object : PanelData {
             override suspend fun sessionsJson(): JSONArray {
                 val arr = JSONArray()
