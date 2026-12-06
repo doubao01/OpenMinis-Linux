@@ -1962,6 +1962,25 @@
       "ephemeral": false
     },
     {
+      "name": "web_panel_prefs",
+      "module": "webpanel",
+      "modules": [
+        "webpanel"
+      ],
+      "encrypted": false,
+      "usage_count": 4,
+      "usage_files": [
+        "webpanel/WebPanelServer.kt"
+      ],
+      "keys": {
+        "KEY_ENABLED": "enabled",
+        "KEY_PAIRING_CODE": "pairing_code"
+      },
+      "dyn_keys": [],
+      "open_key_space": false,
+      "ephemeral": false
+    },
+    {
       "name": "web_search_prefs",
       "module": "tools",
       "modules": [
@@ -4637,9 +4656,18 @@
     {
       "name": "TAG",
       "a": "ExecutionCoordinator",
-      "b": "HostEventBridge",
+      "b": "ExecCoordRunner",
       "files": [
         "sandbox/ExecutionCoordinator.kt",
+        "sandbox/ExecutionCoordinatorRunner.kt"
+      ]
+    },
+    {
+      "name": "TAG",
+      "a": "ExecCoordRunner",
+      "b": "HostEventBridge",
+      "files": [
+        "sandbox/ExecutionCoordinatorRunner.kt",
         "sandbox/HostEventBridge.kt"
       ]
     },
@@ -6775,6 +6803,33 @@
         "plugins/DevSuiteInstaller.kt",
         "vscreen/tier/VdHostDeployer.kt"
       ]
+    },
+    {
+      "name": "TAG",
+      "a": "VdHostDeployer",
+      "b": "WebPanelServer",
+      "files": [
+        "vscreen/tier/VdHostDeployer.kt",
+        "webpanel/WebPanelServer.kt"
+      ]
+    },
+    {
+      "name": "PREFS",
+      "a": "mirror_settings",
+      "b": "web_panel_prefs",
+      "files": [
+        "ui/sandbox/MirrorSettingsScreen.kt",
+        "webpanel/WebPanelServer.kt"
+      ]
+    },
+    {
+      "name": "KEY_ENABLED",
+      "a": "handsFree.enabled",
+      "b": "enabled",
+      "files": [
+        "ui/chat/voice/HandsFreeVoicePanel.kt",
+        "webpanel/WebPanelServer.kt"
+      ]
     }
   ],
   "orphan_keys": [
@@ -6815,12 +6870,12 @@
     "UNKNOWN_MODEL_KEY"
   ],
   "totals": {
-    "prefs_files": 105,
+    "prefs_files": 106,
     "prefs_encrypted": 10,
-    "key_constants_attributed": 206,
+    "key_constants_attributed": 208,
     "orphan_keys": 35,
-    "usage_sites": 184,
-    "usage_files": 111,
-    "constant_conflicts": 527
+    "usage_sites": 188,
+    "usage_files": 112,
+    "constant_conflicts": 531
   }
 }

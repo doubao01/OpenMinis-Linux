@@ -101,6 +101,7 @@ class MinisApp : Application(), ImageLoaderFactory {
 
     val database: AppDatabase get() = checkNotNull(appContainer.database)
     val chatRepository: ChatRepository get() = appContainer.requireChatRepository()
+
     val providerRepository: ProviderRepository get() = appContainer.requireProviderRepository()
     val envVarRepository: EnvVarRepository get() = appContainer.requireEnvVarRepository()
     val skillRepository: SkillRepository get() = appContainer.requireSkillRepository()
@@ -497,6 +498,10 @@ class MinisApp : Application(), ImageLoaderFactory {
         // Initialize sandbox singletons (does not trigger extraction)
         RootfsManager.getInstance(this)
         ExecutionCoordinator.init(this)
+        // [T-plan-verify-command] Host-side acceptance checks (goal completion
+        // verification) route through this seam; install the production
+        // runner right after the coordinator it wraps. JVM tests replace it.
+        com.openminis.app.sandbox.ExecutionCoordinatorRunner.installDefaultRunner()
         com.openminis.app.sandbox.jobs.JobSpawner.install(this)
         HostEventHooks.init(this)
         AppGraph.installExecutionEnvVarRepository(envVarRepository)
@@ -701,20 +706,15 @@ class MinisApp : Application(), ImageLoaderFactory {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
 
-        // Debug server: only start in debug builds (NEVER in release)
-        if (BuildConfig.DEBUG) {
-            try {
-                com.openminis.app.debug.DebugServer(this).start()
-            } catch (e: Exception) {
-                Log.w("MinisApp", "Failed to start debug server: ${e.message}")
-            }
-        }
+        // Debug server: debug builds only, never release.
+        if (BuildConfig.DEBUG) runCatching { com.openminis.app.debug.DebugServer(this).start() }.onFailure { Log.w("MinisApp", "debug server: ${it.message}") }
 
-        // Built-in MCP server (loopback 127.0.0.1:8765); boots when enabled in Settings.
+        // Optional local servers (MCP 8765 + read-only web panel); degrade silently.
         runCatching {
             com.openminis.app.mcp.server.McpServerManager.init(this)
             com.openminis.app.mcp.server.McpServerManager.bootIfEnabled()
         }.onFailure { Log.w("MinisApp", "MCP server init failed: ${it.message}") }
+        runCatching { com.openminis.app.webpanel.WebPanelHost.boot(this, chatRepository) }
 
         // [T268] Ghost-alarm migration call moved into the startup IO block above.
         }.onFailure { t ->
