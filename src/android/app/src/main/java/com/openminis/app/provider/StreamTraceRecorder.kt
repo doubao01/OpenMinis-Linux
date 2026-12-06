@@ -1,11 +1,11 @@
 package com.openminis.app.provider
 
-private const val MAX_RAW_SSE_CHARS = 4000
-
 import android.content.Context
 import com.openminis.app.data.model.LLMStreamChunk
 import com.openminis.app.logging.AppLogger
 import java.io.File
+
+private const val MAX_RAW_SSE_CHARS = 4000
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
